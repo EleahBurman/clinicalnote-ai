@@ -360,3 +360,57 @@ def test_similar_unicode_query(client, fake_db):
     res = client.post("/similar", json={"raw_notes": "estrés 😟"})
     assert res.status_code == 200
     assert res.json()["results"][0]["excerpt"] == "estrés 😟"
+    
+    
+
+# ---------- Sample note seeding ----------
+
+def test_seed_adds_all_samples_when_empty(fake_db):
+    added = main.seed_sample_notes()
+    assert added == len(main.SAMPLE_NOTES)
+    assert fake_db.count() == len(main.SAMPLE_NOTES)
+
+
+def test_seed_skips_when_not_empty(fake_db):
+    add_note(fake_db, "existing note")
+    assert main.seed_sample_notes() == 0
+    assert fake_db.count() == 1
+
+
+def test_seed_twice_does_not_duplicate(fake_db):
+    main.seed_sample_notes()
+    main.seed_sample_notes()
+    assert fake_db.count() == len(main.SAMPLE_NOTES)
+
+
+def test_seeded_notes_have_metadata_and_no_none(fake_db):
+    main.seed_sample_notes()
+    for _, doc, meta in fake_db.items:
+        assert doc
+        assert None not in meta.values()
+        assert "therapist_name" in meta and "session_date" in meta
+
+
+def test_sample_notes_are_unique_and_non_empty():
+    texts = [n["text"] for n in main.SAMPLE_NOTES]
+    assert len(texts) == len(set(texts))
+    assert all(t.strip() for t in texts)
+
+
+def test_startup_seeds_database(fake_db):
+    with TestClient(main.app) as c:
+        assert c.get("/").status_code == 200
+    assert fake_db.count() == len(main.SAMPLE_NOTES)
+
+
+def test_startup_still_works_if_seeding_fails(fake_db):
+    fake_db.fail_on_add = True
+    with TestClient(main.app) as c:
+        assert c.get("/").status_code == 200
+    assert fake_db.count() == 0
+
+
+def test_seeded_notes_are_searchable(client, fake_db):
+    main.seed_sample_notes()
+    results = client.post("/similar", json={"raw_notes": "panic attacks on the subway", "n_results": 1}).json()["results"]
+    assert "panic attacks" in results[0]["excerpt"]

@@ -1,5 +1,6 @@
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import chromadb
@@ -9,12 +10,68 @@ from pydantic import BaseModel, Field
 from models import SessionNote, SummaryResponse
 from extractor import generate_clinical_summary
 
-app = FastAPI(title="ClinicalNote AI API")
-
 # Vector database: saves each note as an embedding so we can find similar notes later.
 # CHROMA_PATH lets tests (or your host) point it at a different folder.
 chroma_client = chromadb.PersistentClient(path=os.getenv("CHROMA_PATH", "./chroma_data"))
 notes_collection = chroma_client.get_or_create_collection(name="clinical_notes")
+
+# Made-up demo notes. Free Render wipes the disk on restart, so these are
+# loaded on startup so "Similar Past Notes" always has something to show.
+SAMPLE_NOTES = [
+    {"text": "Patient reported trouble sleeping and racing thoughts before work meetings. Practiced breathing exercises.",
+     "therapist_name": "Dr. Rivera", "session_date": "2026-09-08"},
+    {"text": "Patient discussed grief after losing her grandmother last month. Tearful, explored family memories and upcoming holidays.",
+     "therapist_name": "Dr. Rivera", "session_date": "2026-09-15"},
+    {"text": "Client described two panic attacks on the subway this week, with chest tightness and fear of losing control. Introduced grounding techniques.",
+     "therapist_name": "Dr. Chen", "session_date": "2026-09-22"},
+    {"text": "Client reports frequent arguments with partner about chores and finances. Feels unheard. Practiced I-statements for difficult conversations.",
+     "therapist_name": "Dr. Chen", "session_date": "2026-10-01"},
+    {"text": "Patient feels exhausted and detached from work after months of long hours. Low motivation, skipping lunch. Discussed boundaries and burnout.",
+     "therapist_name": "Dr. Patel", "session_date": "2026-10-09"},
+    {"text": "Client avoids speaking in class and group settings due to fear of judgment. Built a gradual exposure plan starting with small steps.",
+     "therapist_name": "Dr. Patel", "session_date": "2026-10-16"},
+    {"text": "Patient reports low mood for several weeks, losing interest in hobbies and staying in bed on weekends. Scheduled pleasant activities for the week.",
+     "therapist_name": "Dr. Rivera", "session_date": "2026-10-23"},
+    {"text": "Client struggling to focus at work, missing deadlines and feeling overwhelmed by tasks. Broke projects into smaller steps and set up reminders.",
+     "therapist_name": "Dr. Chen", "session_date": "2026-11-02"},
+]
+
+
+def save_note(raw_notes: str, therapist_name=None, session_date=None) -> str:
+    # Chroma metadata can't hold None, so only add fields that have a value
+    metadata = {"created_at": datetime.now(timezone.utc).isoformat()}
+    if therapist_name:
+        metadata["therapist_name"] = str(therapist_name)
+    if session_date:
+        metadata["session_date"] = str(session_date)
+
+    note_id = str(uuid.uuid4())
+    notes_collection.add(ids=[note_id], documents=[raw_notes], metadatas=[metadata])
+    return note_id
+
+
+def seed_sample_notes() -> int:
+    # Only seed an empty database, so restarts never create duplicates
+    if notes_collection.count() > 0:
+        return 0
+    for note in SAMPLE_NOTES:
+        save_note(note["text"], note["therapist_name"], note["session_date"])
+    return len(SAMPLE_NOTES)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Runs once when the server starts. If seeding fails, the app still starts.
+    try:
+        added = seed_sample_notes()
+        if added:
+            print(f"Seeded {added} sample notes")
+    except Exception as e:
+        print(f"Warning: could not seed sample notes: {e}")
+    yield
+
+
+app = FastAPI(title="ClinicalNote AI API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -37,19 +94,6 @@ class SimilarRequest(BaseModel):
 
 def make_excerpt(text: str) -> str:
     return text[:200] + "..." if len(text) > 200 else text
-
-
-def save_note(raw_notes: str, therapist_name=None, session_date=None) -> str:
-    # Chroma metadata can't hold None, so only add fields that have a value
-    metadata = {"created_at": datetime.now(timezone.utc).isoformat()}
-    if therapist_name:
-        metadata["therapist_name"] = str(therapist_name)
-    if session_date:
-        metadata["session_date"] = str(session_date)
-
-    note_id = str(uuid.uuid4())
-    notes_collection.add(ids=[note_id], documents=[raw_notes], metadatas=[metadata])
-    return note_id
 
 
 @app.get("/")
