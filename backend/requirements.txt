@@ -4,3 +4,6 @@ anthropic
 python-multipart
 pydantic
 python-dotenv
+chromadb
+pytest
+httpx
