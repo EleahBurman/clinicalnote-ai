@@ -1,0 +1,13 @@
+# Virtual environment
+venv/
+
+# Secrets
+.env
+
+# Chroma vector database
+chroma_data/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
