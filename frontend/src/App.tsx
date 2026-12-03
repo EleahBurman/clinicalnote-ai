@@ -1,11 +1,13 @@
 import { useState } from "react";
 import NoteForm from "./components/NoteForm";
 import SummaryPanel from "./components/SummaryPanel";
-import { analyzeNotes } from "./api";
-import type { SummaryResponse } from "./api";
+import SimilarNotes from "./components/SimilarNotes";
+import { analyzeNotes, findSimilarNotes } from "./api";
+import type { SummaryResponse, SimilarNote } from "./api";
 
 export default function App() {
   const [result, setResult] = useState<SummaryResponse | null>(null);
+  const [similar, setSimilar] = useState<SimilarNote[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -17,9 +19,15 @@ export default function App() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setSimilar([]);
     try {
+      // Search past notes BEFORE summarizing. Summarizing saves this note,
+      // so searching after would just find the note itself.
+      // If the search fails, still show the summary.
+      const matches = await findSimilarNotes(notes).catch(() => []);
       const data = await analyzeNotes(notes, therapistName, sessionDate);
       setResult(data);
+      setSimilar(matches);
     } catch {
       setError("Something went wrong. Make sure the backend is running.");
     } finally {
@@ -51,7 +59,10 @@ export default function App() {
           {/* Right column — scrollable */}
           <div className="lg:overflow-y-auto lg:pr-2">
             {result ? (
-              <SummaryPanel result={result} />
+              <div className="space-y-6">
+                <SummaryPanel result={result} />
+                <SimilarNotes notes={similar} />
+              </div>
             ) : (
               <div className="bg-white rounded-2xl shadow p-8 text-center text-gray-400">
                 <p className="text-4xl mb-3">🩺</p>
